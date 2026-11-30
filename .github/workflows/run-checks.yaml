@@ -9,6 +9,9 @@ on:
 env:
   APTOS_MAINNET_API_KEY: ${{ secrets.APTOS_MAINNET_API_KEY }}
 
+permissions:
+  contents: read
+
 jobs:
   run-package-checks:
     name: Run Checks on @aptos-labs/siwa
