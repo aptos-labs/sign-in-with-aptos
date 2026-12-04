@@ -15,6 +15,10 @@ import {
   MultiKeySignature,
   SigningScheme,
 } from "@aptos-labs/ts-sdk";
+import {
+  SlhDsaSha2128sPublicKey,
+  SlhDsaSha2128sSignature,
+} from "@aptos-labs/ts-sdk/slh-dsa-sha2-128s";
 import { PublicKey as SolanaPublicKey } from "@solana/web3.js";
 import { expect, test } from "vitest";
 import {
@@ -47,6 +51,15 @@ describe("deserializeSignInPublicKey", () => {
   test("should deserialize a SingleKey using string", async () => {
     const publicKey = new AnyPublicKey(
       new Ed25519PublicKey(new Uint8Array(32)),
+    );
+    expect(
+      await deserializeSignInPublicKey("single_key", publicKey.bcsToBytes()),
+    ).toStrictEqual(publicKey);
+  });
+
+  test("should deserialize an SLH-DSA SingleKey using string", async () => {
+    const publicKey = new AnyPublicKey(
+      new SlhDsaSha2128sPublicKey(new Uint8Array(32)),
     );
     expect(
       await deserializeSignInPublicKey("single_key", publicKey.bcsToBytes()),
@@ -132,6 +145,18 @@ describe("deserializeSignInPublicKey", () => {
     ).toStrictEqual(publicKey);
   });
 
+  test("should deserialize an SLH-DSA SingleKey using SigningScheme", async () => {
+    const publicKey = new AnyPublicKey(
+      new SlhDsaSha2128sPublicKey(new Uint8Array(32)),
+    );
+    expect(
+      await deserializeSignInPublicKey(
+        SigningScheme.SingleKey,
+        publicKey.bcsToBytes(),
+      ),
+    ).toStrictEqual(publicKey);
+  });
+
   test("should deserialize a MultiKey using SigningScheme", async () => {
     const publicKey = new MultiKey({
       publicKeys: [
@@ -179,6 +204,17 @@ describe("deserializeSignInSignature", () => {
   test("should deserialize a SingleKey using string", async () => {
     const signature = new AnySignature(
       new Ed25519Signature(new Uint8Array(64)),
+    );
+    expect(
+      await deserializeSignInSignature("single_key", signature.bcsToBytes()),
+    ).toStrictEqual(signature);
+  });
+
+  test("should deserialize an SLH-DSA SingleKey signature using string", async () => {
+    const signature = new AnySignature(
+      new SlhDsaSha2128sSignature(
+        new Uint8Array(SlhDsaSha2128sSignature.LENGTH),
+      ),
     );
     expect(
       await deserializeSignInSignature("single_key", signature.bcsToBytes()),
@@ -242,6 +278,20 @@ describe("deserializeSignInSignature", () => {
   test("should deserialize a SingleKey using SigningScheme", async () => {
     const signature = new AnySignature(
       new Ed25519Signature(new Uint8Array(64)),
+    );
+    expect(
+      await deserializeSignInSignature(
+        SigningScheme.SingleKey,
+        signature.bcsToBytes(),
+      ),
+    ).toStrictEqual(signature);
+  });
+
+  test("should deserialize an SLH-DSA SingleKey signature using SigningScheme", async () => {
+    const signature = new AnySignature(
+      new SlhDsaSha2128sSignature(
+        new Uint8Array(SlhDsaSha2128sSignature.LENGTH),
+      ),
     );
     expect(
       await deserializeSignInSignature(

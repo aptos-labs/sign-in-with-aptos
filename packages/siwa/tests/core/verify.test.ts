@@ -1,8 +1,14 @@
 import {
+  Account,
+  AnySignature,
   Ed25519Account,
   Ed25519Signature,
   type PublicKey,
 } from "@aptos-labs/ts-sdk";
+import {
+  SlhDsaSha2128sPrivateKey,
+  SlhDsaSha2128sSignature,
+} from "@aptos-labs/ts-sdk/slh-dsa-sha2-128s";
 import type {
   AptosSignInBoundFields,
   AptosSignInInput,
@@ -237,4 +243,51 @@ describe("verifySignInSignature", () => {
     );
     expect(result.valid).toBe(true);
   });
+
+  test("verifies valid SLH-DSA SingleKey message and signature", async () => {
+    const slhDsaAccount = Account.fromPrivateKey({
+      privateKey: SlhDsaSha2128sPrivateKey.generate(),
+    });
+    const slhDsaInput = {
+      ...defaultFieldsInput,
+      address: slhDsaAccount.accountAddress.toString(),
+    };
+    const messageResult = await verifySignInMessage(
+      {
+        expected: slhDsaInput,
+        input: slhDsaInput,
+        publicKey: slhDsaAccount.publicKey,
+      },
+      { aptos: testMainnet },
+    );
+    expect(messageResult.valid).toBe(true);
+
+    const message = createSignInMessage(slhDsaInput);
+    const signatureResult = await verifySignInSignature(
+      {
+        publicKey: slhDsaAccount.publicKey,
+        signature: slhDsaAccount.sign(createSignInSigningMessage(message)),
+        input: slhDsaInput,
+      },
+      { aptos: testMainnet },
+    );
+    expect(signatureResult.valid).toBe(true);
+
+    const invalidResult = await verifySignInSignature(
+      {
+        publicKey: slhDsaAccount.publicKey,
+        signature: new AnySignature(
+          new SlhDsaSha2128sSignature(
+            new Uint8Array(SlhDsaSha2128sSignature.LENGTH),
+          ),
+        ),
+        input: slhDsaInput,
+      },
+      { aptos: testMainnet },
+    );
+    expect(invalidResult.valid).toBe(false);
+    if (!invalidResult.valid) {
+      expect(invalidResult.errors).toEqual(["invalid_signature"]);
+    }
+  }, 60_000);
 });

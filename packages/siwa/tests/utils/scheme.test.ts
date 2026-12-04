@@ -9,6 +9,7 @@ import {
   MultiKey,
   SigningScheme,
 } from "@aptos-labs/ts-sdk";
+import { SlhDsaSha2128sPublicKey } from "@aptos-labs/ts-sdk/slh-dsa-sha2-128s";
 import { PublicKey as SolanaPublicKey } from "@solana/web3.js";
 import { describe, expect, test } from "vitest";
 import {
@@ -66,8 +67,21 @@ describe("getSignInPublicKeyScheme", () => {
         new AnyPublicKey(new Ed25519PublicKey(new Uint8Array(32))),
       ),
     ).toBe("single_key");
+    expect(
+      await getSignInPublicKeyScheme(
+        new AnyPublicKey(new SlhDsaSha2128sPublicKey(new Uint8Array(32))),
+      ),
+    ).toBe("single_key");
     expect(await getSignInPublicKeyScheme(SigningScheme.SingleKey)).toBe(
       "single_key",
+    );
+  });
+
+  test("should not misclassify raw SlhDsaSha2128sPublicKey as ed25519", async () => {
+    const rawSlhDsaKey = new SlhDsaSha2128sPublicKey(new Uint8Array(32));
+    expect(Ed25519PublicKey.isInstance(rawSlhDsaKey)).toBe(false);
+    await expect(getSignInPublicKeyScheme(rawSlhDsaKey)).rejects.toThrow(
+      "Unknown public key type for instance:",
     );
   });
 
