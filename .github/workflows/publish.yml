@@ -1,0 +1,322 @@
+name: Publish to npm
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  version-pr:
+    name: Update Version Packages PR
+    runs-on: ubuntu-latest
+    # Scoped per job rather than workflow-wide so a stage-publish job waiting on
+    # npm-publish environment approval does not block subsequent Version PR runs.
+    concurrency:
+      group: ${{ github.workflow }}-version-pr-${{ github.ref }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+    outputs:
+      has_changesets: ${{ steps.changesets.outputs.hasChangesets }}
+      has_unpublished: ${{ steps.unpublished.outputs.has_unpublished }}
+      dist_tag: ${{ steps.unpublished.outputs.dist_tag }}
+      package_name: ${{ steps.unpublished.outputs.package_name }}
+      package_version: ${{ steps.unpublished.outputs.package_version }}
+    steps:
+      - name: Validate release ref
+        env:
+          REF: ${{ github.ref }}
+        run: |
+          if [ "$REF" != "refs/heads/main" ]; then
+            echo "::error::Publish workflow may only run on refs/heads/main (got '$REF')."
+            exit 1
+          fi
+
+      - name: Authenticate as Aptos Labs Bot
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        id: authenticate
+        with:
+          app-id: ${{ vars.APTOS_LABS_BOT_APP_ID }}
+          private-key: ${{ secrets.APTOS_LABS_BOT_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+
+      - name: Checkout Repo
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+          cache: pnpm
+
+      - name: Setup safe-chain (supply-chain guard)
+        uses: aptos-labs/actions/aikidosec-safe-chain@a96c7e9f20f4d58fb2f04479598680f6c5abe325 # main
+
+      - name: Allow first-party @aptos-labs/* through safe-chain age gate
+        run: echo "SAFE_CHAIN_MINIMUM_PACKAGE_AGE_EXCLUSIONS=@aptos-labs/*" >> "$GITHUB_ENV"
+
+      - name: Install Dependencies
+        run: pnpm install --frozen-lockfile
+
+      # Only manages the "Version Packages" PR using the Aptos Labs Bot app token
+      # (never GITHUB_TOKEN); actual builds and staged npm publishes are isolated
+      # in downstream jobs so write tokens and OIDC tokens are never held together.
+      - name: Create or Update Version Packages PR
+        id: changesets
+        uses: changesets/action@a45c4d594aa4e2c509dc14a9f2b3b67ba3780d0d # v1.9.0
+        with:
+          github-token: ${{ steps.authenticate.outputs.token }}
+        env:
+          GITHUB_TOKEN: ${{ steps.authenticate.outputs.token }}
+
+      - name: Check whether @aptos-labs/siwa version is unpublished on npm
+        id: unpublished
+        if: steps.changesets.outputs.hasChangesets == 'false'
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BEFORE_SHA: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          node <<'EOF'
+          const fs = require("node:fs");
+          const { execFileSync } = require("node:child_process");
+
+          const pkg = JSON.parse(fs.readFileSync("packages/siwa/package.json", "utf8"));
+          if (!/^[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9.]+)?$/.test(pkg.version || "")) {
+            throw new Error(
+              `packages/siwa/package.json version '${pkg.version}' does not match MAJOR.MINOR.PATCH[-prerelease]`,
+            );
+          }
+
+          // On push, only stage when packages/siwa/package.json version actually
+          // changed (e.g. a Version Packages PR merged) so unrelated commits or
+          // non-version manifest edits on main don't queue duplicate approvals.
+          const eventName = process.env.EVENT_NAME;
+          const beforeSha = process.env.BEFORE_SHA || "";
+          if (
+            eventName === "push" &&
+            beforeSha &&
+            beforeSha !== "0000000000000000000000000000000000000000"
+          ) {
+            let prevVersion = null;
+            try {
+              const prevRaw = execFileSync(
+                "git",
+                ["show", `${beforeSha}:packages/siwa/package.json`],
+                { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
+              );
+              prevVersion = JSON.parse(prevRaw).version;
+            } catch (err) {
+              console.log(
+                `Could not read previous packages/siwa/package.json at ${beforeSha}: ${err.message}`,
+              );
+            }
+            if (prevVersion === pkg.version) {
+              console.log(
+                `packages/siwa/package.json version (${pkg.version}) did not change in this push; skipping publish check.`,
+              );
+              fs.appendFileSync(process.env.GITHUB_OUTPUT, "has_unpublished=false\n");
+              process.exit(0);
+            }
+          }
+
+          const url = `https://registry.npmjs.org/${encodeURIComponent(pkg.name)}/${encodeURIComponent(pkg.version)}`;
+          fetch(url)
+            .then((res) => {
+              const unpublished = res.status === 404;
+              if (!unpublished && !res.ok) {
+                throw new Error(`Unexpected npm status ${res.status} for ${url}`);
+              }
+              const distTag = pkg.version.includes("-") ? "next" : "latest";
+              console.log(
+                `${pkg.name}@${pkg.version}: unpublished=${unpublished}, dist_tag=${distTag}`,
+              );
+              fs.appendFileSync(process.env.GITHUB_OUTPUT, `has_unpublished=${unpublished}\n`);
+              fs.appendFileSync(process.env.GITHUB_OUTPUT, `dist_tag=${distTag}\n`);
+              fs.appendFileSync(process.env.GITHUB_OUTPUT, `package_name=${pkg.name}\n`);
+              fs.appendFileSync(process.env.GITHUB_OUTPUT, `package_version=${pkg.version}\n`);
+            })
+            .catch((err) => {
+              console.error(err);
+              process.exit(1);
+            });
+          EOF
+
+  build:
+    name: Build & pack @aptos-labs/siwa
+    needs: version-pr
+    if: needs.version-pr.outputs.has_changesets == 'false' && needs.version-pr.outputs.has_unpublished == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout Repo
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+          cache: pnpm
+
+      - name: Setup safe-chain (supply-chain guard)
+        uses: aptos-labs/actions/aikidosec-safe-chain@a96c7e9f20f4d58fb2f04479598680f6c5abe325 # main
+
+      - name: Allow first-party @aptos-labs/* through safe-chain age gate
+        run: echo "SAFE_CHAIN_MINIMUM_PACKAGE_AGE_EXCLUSIONS=@aptos-labs/*" >> "$GITHUB_ENV"
+
+      - name: Install Dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build @aptos-labs/siwa
+        run: pnpm turbo build --filter=@aptos-labs/siwa
+
+      - name: Verify build output exists
+        run: |
+          test -f packages/siwa/dist/index.js          || { echo "Missing packages/siwa/dist/index.js"; exit 1; }
+          test -f packages/siwa/dist/index.mjs         || { echo "Missing packages/siwa/dist/index.mjs"; exit 1; }
+          test -f packages/siwa/dist/index.d.ts        || { echo "Missing packages/siwa/dist/index.d.ts"; exit 1; }
+          test -f packages/siwa/dist/legacy/index.js   || { echo "Missing packages/siwa/dist/legacy/index.js"; exit 1; }
+          test -f packages/siwa/dist/legacy/index.mjs  || { echo "Missing packages/siwa/dist/legacy/index.mjs"; exit 1; }
+          test -f packages/siwa/dist/legacy/index.d.ts || { echo "Missing packages/siwa/dist/legacy/index.d.ts"; exit 1; }
+
+      - name: Pack @aptos-labs/siwa tarball
+        run: |
+          set -euo pipefail
+          mkdir -p "${RUNNER_TEMP}/pack"
+          pnpm --dir packages/siwa pack --pack-destination "${RUNNER_TEMP}/pack"
+          ls -la "${RUNNER_TEMP}/pack"
+
+      - name: Upload packed tarball
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: npm-pack
+          path: ${{ runner.temp }}/pack/*.tgz
+          if-no-files-found: error
+          retention-days: 7
+
+  stage-publish:
+    name: Stage @aptos-labs/siwa on npm
+    needs: [version-pr, build]
+    runs-on: ubuntu-latest
+    environment: npm-publish
+    concurrency:
+      group: ${{ github.workflow }}-stage-publish-${{ github.ref }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write # Required for npm OIDC trusted publishing + provenance
+    steps:
+      - name: Download packed tarball
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: npm-pack
+          path: ./pack
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: "12.23.0"
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+          registry-url: "https://registry.npmjs.org"
+
+      # OIDC trusted publishing requires a one-time Trusted Publisher config on
+      # npmjs.com (repo aptos-labs/sign-in-with-aptos, workflow publish.yml,
+      # environment npm-publish) and Staged Publishing enabled on @aptos-labs/siwa.
+      # No NPM_TOKEN / NODE_AUTH_TOKEN secret is used. Maintainers finalize
+      # publication with 2FA via `pnpm stage approve`.
+      - name: Stage tarball on npm (OIDC trusted publishing)
+        env:
+          PACKAGE_NAME: ${{ needs.version-pr.outputs.package_name }}
+          PACKAGE_VERSION: ${{ needs.version-pr.outputs.package_version }}
+          DIST_TAG: ${{ needs.version-pr.outputs.dist_tag }}
+        run: |
+          set -euo pipefail
+          node <<'EOF'
+          const fs = require("node:fs");
+          const path = require("node:path");
+          const { spawnSync } = require("node:child_process");
+
+          async function main() {
+            const pkgName = process.env.PACKAGE_NAME;
+            const pkgVersion = process.env.PACKAGE_VERSION;
+            if (!pkgName || !pkgVersion) {
+              throw new Error("Missing PACKAGE_NAME or PACKAGE_VERSION output from version-pr job.");
+            }
+
+            const url = `https://registry.npmjs.org/${encodeURIComponent(pkgName)}/${encodeURIComponent(pkgVersion)}`;
+            const res = await fetch(url);
+            if (res.status === 200) {
+              console.log(`Skipping ${pkgName}@${pkgVersion}: already published on npm.`);
+              return;
+            }
+            if (res.status !== 404) {
+              throw new Error(`Unexpected npm status ${res.status} for ${url}`);
+            }
+
+            const packDir = path.resolve("pack");
+            const tarballs = fs.readdirSync(packDir).filter((f) => f.endsWith(".tgz"));
+            if (tarballs.length !== 1) {
+              throw new Error(`Expected exactly 1 tarball in ./pack, found ${tarballs.length}`);
+            }
+
+            const tarballPath = `./pack/${tarballs[0]}`;
+            const distTag = process.env.DIST_TAG || "latest";
+            console.log(`Staging ${pkgName}@${pkgVersion} (${tarballPath}) with dist-tag=${distTag}...`);
+
+            const result = spawnSync(
+              "pnpm",
+              [
+                "stage",
+                "publish",
+                tarballPath,
+                "--provenance",
+                "--access",
+                "public",
+                "--tag",
+                distTag,
+                "--no-git-checks",
+              ],
+              { encoding: "utf8" },
+            );
+            if (result.stdout) process.stdout.write(result.stdout);
+            if (result.stderr) process.stderr.write(result.stderr);
+            if (result.error) throw result.error;
+            if (result.status !== 0) {
+              const combined = `${result.stdout || ""}\n${result.stderr || ""}`;
+              const isRegistryConflict =
+                /\bERR_PNPM_FETCH_409\b|\bEPUBLISHCONFLICT\b|\bE409\b|\bHTTP\s+409\b|\b409\s+Conflict\b|status(?:\s+code)?\s+409\b|cannot publish over (?:the )?previously (?:published|staged) versions?\b|already staged\b/i.test(
+                  combined,
+                );
+              if (isRegistryConflict) {
+                console.log(`Skipping ${tarballPath}: already staged on npm.`);
+                return;
+              }
+              throw new Error(`pnpm stage publish failed for ${tarballPath} with exit code ${result.status}`);
+            }
+          }
+
+          main().catch((err) => {
+            console.error(err);
+            process.exit(1);
+          });
+          EOF
