@@ -18,8 +18,8 @@
     "noPropertyAccessFromIndexSignature": false,
 
     // Environment
-    "moduleResolution": "NodeNext",
-    "module": "NodeNext",
+    "moduleResolution": "Bundler",
+    "module": "ESNext",
     "target": "ES2021",
     "lib": ["ES2022", "DOM"]
   }
