@@ -49,7 +49,7 @@
   "peerDependencies": {
     "@aptos-labs/derived-wallet-ethereum": ">=0.8.2",
     "@aptos-labs/derived-wallet-solana": ">=0.8.2",
-    "@aptos-labs/ts-sdk": "^8.0.0"
+    "@aptos-labs/ts-sdk": "^8.0.2"
   },
   "peerDependenciesMeta": {
     "@aptos-labs/derived-wallet-solana": {
@@ -62,7 +62,7 @@
   "devDependencies": {
     "@aptos-labs/derived-wallet-ethereum": "^1.1.0",
     "@aptos-labs/derived-wallet-solana": "^1.1.0",
-    "@aptos-labs/ts-sdk": "^8.0.1",
+    "@aptos-labs/ts-sdk": "^8.0.2",
     "@solana/web3.js": "^1.99.0",
     "dotenv": "^16.6.1",
     "tsup": "^8.5.1",
