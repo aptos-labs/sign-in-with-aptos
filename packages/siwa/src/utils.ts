@@ -15,10 +15,46 @@ import {
   SigningScheme,
 } from "@aptos-labs/ts-sdk";
 import {
+  registerMlDsa44,
+  registerSlhDsaSha2128s,
   tryImportDerivedWalletEthereum,
   tryImportDerivedWalletSolana,
 } from "./deps.js";
 import { encodeBase64 } from "./internal.js";
+
+async function deserializeWithPostQuantumSupport<T>(
+  bytes: Uint8Array,
+  deserialize: (deserializer: Deserializer) => T,
+): Promise<T> {
+  let mlDsaRegistered = false;
+  let slhDsaRegistered = false;
+
+  for (;;) {
+    try {
+      return deserialize(new Deserializer(bytes));
+    } catch (error) {
+      if (error instanceof Error) {
+        if (
+          !mlDsaRegistered &&
+          error.message.includes("@aptos-labs/ts-sdk/ml-dsa-44")
+        ) {
+          mlDsaRegistered = true;
+          await registerMlDsa44();
+          continue;
+        }
+        if (
+          !slhDsaRegistered &&
+          error.message.includes("@aptos-labs/ts-sdk/slh-dsa-sha2-128s")
+        ) {
+          slhDsaRegistered = true;
+          await registerSlhDsaSha2128s();
+          continue;
+        }
+      }
+      throw error;
+    }
+  }
+}
 
 /**
  * Check if the scheme is a valid public key scheme
@@ -115,18 +151,22 @@ export async function deserializeSignInPublicKey(
     | "ethereum_derived",
   value: HexInput,
 ): Promise<PublicKey> {
-  const deserializer = new Deserializer(Hex.fromHexInput(value).toUint8Array());
+  const bytes = Hex.fromHexInput(value).toUint8Array();
 
   if (typeof scheme !== "string") {
     switch (scheme) {
       case SigningScheme.Ed25519:
-        return Ed25519PublicKey.deserialize(deserializer);
+        return Ed25519PublicKey.deserialize(new Deserializer(bytes));
       case SigningScheme.MultiEd25519:
-        return MultiEd25519PublicKey.deserialize(deserializer);
+        return MultiEd25519PublicKey.deserialize(new Deserializer(bytes));
       case SigningScheme.SingleKey:
-        return AnyPublicKey.deserialize(deserializer);
+        return deserializeWithPostQuantumSupport(bytes, (deserializer) =>
+          AnyPublicKey.deserialize(deserializer),
+        );
       case SigningScheme.MultiKey:
-        return MultiKey.deserialize(deserializer);
+        return deserializeWithPostQuantumSupport(bytes, (deserializer) =>
+          MultiKey.deserialize(deserializer),
+        );
       default:
         throw new Error(
           `Unknown public key type for signing scheme: ${scheme}`,
@@ -137,26 +177,34 @@ export async function deserializeSignInPublicKey(
   // If the type is a string
   switch (scheme) {
     case "ed25519":
-      return Ed25519PublicKey.deserialize(deserializer);
+      return Ed25519PublicKey.deserialize(new Deserializer(bytes));
     case "multi_ed25519":
-      return MultiEd25519PublicKey.deserialize(deserializer);
+      return MultiEd25519PublicKey.deserialize(new Deserializer(bytes));
     case "single_key":
-      return AnyPublicKey.deserialize(deserializer);
+      return deserializeWithPostQuantumSupport(bytes, (deserializer) =>
+        AnyPublicKey.deserialize(deserializer),
+      );
     case "multi_key":
-      return MultiKey.deserialize(deserializer);
+      return deserializeWithPostQuantumSupport(bytes, (deserializer) =>
+        MultiKey.deserialize(deserializer),
+      );
     case "solana_derived": {
       const solanaWallet = await tryImportDerivedWalletSolana();
       if (!solanaWallet) {
         throw new Error("Solana derived public key is not supported");
       }
-      return solanaWallet.SolanaDerivedPublicKey.deserialize(deserializer);
+      return solanaWallet.SolanaDerivedPublicKey.deserialize(
+        new Deserializer(bytes),
+      );
     }
     case "ethereum_derived": {
       const ethereumWallet = await tryImportDerivedWalletEthereum();
       if (!ethereumWallet) {
         throw new Error("Ethereum derived public key is not supported");
       }
-      return ethereumWallet.EIP1193DerivedPublicKey.deserialize(deserializer);
+      return ethereumWallet.EIP1193DerivedPublicKey.deserialize(
+        new Deserializer(bytes),
+      );
     }
     default:
       throw new Error(`Unknown public key type: ${scheme}`);
@@ -182,18 +230,22 @@ export async function deserializeSignInSignature(
     | "ethereum_derived",
   value: HexInput,
 ): Promise<Signature> {
-  const deserializer = new Deserializer(Hex.fromHexInput(value).toUint8Array());
+  const bytes = Hex.fromHexInput(value).toUint8Array();
 
   if (typeof scheme !== "string") {
     switch (scheme) {
       case SigningScheme.Ed25519:
-        return Ed25519Signature.deserialize(deserializer);
+        return Ed25519Signature.deserialize(new Deserializer(bytes));
       case SigningScheme.MultiEd25519:
-        return MultiEd25519Signature.deserialize(deserializer);
+        return MultiEd25519Signature.deserialize(new Deserializer(bytes));
       case SigningScheme.SingleKey:
-        return AnySignature.deserialize(deserializer);
+        return deserializeWithPostQuantumSupport(bytes, (deserializer) =>
+          AnySignature.deserialize(deserializer),
+        );
       case SigningScheme.MultiKey:
-        return MultiKeySignature.deserialize(deserializer);
+        return deserializeWithPostQuantumSupport(bytes, (deserializer) =>
+          MultiKeySignature.deserialize(deserializer),
+        );
       default:
         throw new Error(`Unknown signature type for signing scheme: ${scheme}`);
     }
@@ -201,21 +253,27 @@ export async function deserializeSignInSignature(
   // If the type is a string
   switch (scheme) {
     case "ed25519":
-      return Ed25519Signature.deserialize(deserializer);
+      return Ed25519Signature.deserialize(new Deserializer(bytes));
     case "multi_ed25519":
-      return MultiEd25519Signature.deserialize(deserializer);
+      return MultiEd25519Signature.deserialize(new Deserializer(bytes));
     case "single_key":
-      return AnySignature.deserialize(deserializer);
+      return deserializeWithPostQuantumSupport(bytes, (deserializer) =>
+        AnySignature.deserialize(deserializer),
+      );
     case "multi_key":
-      return MultiKeySignature.deserialize(deserializer);
+      return deserializeWithPostQuantumSupport(bytes, (deserializer) =>
+        MultiKeySignature.deserialize(deserializer),
+      );
     case "solana_derived":
-      return Ed25519Signature.deserialize(deserializer);
+      return Ed25519Signature.deserialize(new Deserializer(bytes));
     case "ethereum_derived": {
       const ethereumWallet = await tryImportDerivedWalletEthereum();
       if (!ethereumWallet) {
         throw new Error("Ethereum derived signature is not supported");
       }
-      return ethereumWallet.EIP1193PersonalSignature.deserialize(deserializer);
+      return ethereumWallet.EIP1193PersonalSignature.deserialize(
+        new Deserializer(bytes),
+      );
     }
     default:
       throw new Error(`Unknown signature type: ${scheme}`);
