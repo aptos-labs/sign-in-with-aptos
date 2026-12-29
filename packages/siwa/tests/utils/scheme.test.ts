@@ -9,6 +9,7 @@ import {
   MultiKey,
   SigningScheme,
 } from "@aptos-labs/ts-sdk";
+import { MlDsa44PublicKey } from "@aptos-labs/ts-sdk/ml-dsa-44";
 import { SlhDsaSha2128sPublicKey } from "@aptos-labs/ts-sdk/slh-dsa-sha2-128s";
 import { PublicKey as SolanaPublicKey } from "@solana/web3.js";
 import { describe, expect, test } from "vitest";
@@ -72,6 +73,13 @@ describe("getSignInPublicKeyScheme", () => {
         new AnyPublicKey(new SlhDsaSha2128sPublicKey(new Uint8Array(32))),
       ),
     ).toBe("single_key");
+    expect(
+      await getSignInPublicKeyScheme(
+        new AnyPublicKey(
+          new MlDsa44PublicKey(new Uint8Array(MlDsa44PublicKey.LENGTH)),
+        ),
+      ),
+    ).toBe("single_key");
     expect(await getSignInPublicKeyScheme(SigningScheme.SingleKey)).toBe(
       "single_key",
     );
@@ -85,6 +93,16 @@ describe("getSignInPublicKeyScheme", () => {
     );
   });
 
+  test("should not misclassify raw MlDsa44PublicKey as ed25519", async () => {
+    const rawMlDsaKey = new MlDsa44PublicKey(
+      new Uint8Array(MlDsa44PublicKey.LENGTH),
+    );
+    expect(Ed25519PublicKey.isInstance(rawMlDsaKey)).toBe(false);
+    await expect(getSignInPublicKeyScheme(rawMlDsaKey)).rejects.toThrow(
+      "Unknown public key type for instance:",
+    );
+  });
+
   test("should return the correct scheme for MultiKey", async () => {
     expect(
       await getSignInPublicKeyScheme(
@@ -94,6 +112,17 @@ describe("getSignInPublicKeyScheme", () => {
             new Ed25519PublicKey(new Uint8Array(32)),
           ],
           signaturesRequired: 1,
+        }),
+      ),
+    ).toBe("multi_key");
+    expect(
+      await getSignInPublicKeyScheme(
+        new MultiKey({
+          publicKeys: [
+            new MlDsa44PublicKey(new Uint8Array(MlDsa44PublicKey.LENGTH)),
+            new Ed25519PublicKey(new Uint8Array(32)),
+          ],
+          signaturesRequired: 2,
         }),
       ),
     ).toBe("multi_key");

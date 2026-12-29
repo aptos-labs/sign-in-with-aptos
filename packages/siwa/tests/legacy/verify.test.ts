@@ -1,18 +1,28 @@
 /** biome-ignore-all lint/suspicious/noExplicitAny: Allowed */
 import {
+  Account,
+  AnySignature,
   Ed25519Account,
   Ed25519Signature,
   type PublicKey,
 } from "@aptos-labs/ts-sdk";
-import type {
-  AptosSignInBoundFields,
-  AptosSignInInput,
+import {
+  MlDsa44PrivateKey,
+  MlDsa44Signature,
+} from "@aptos-labs/ts-sdk/ml-dsa-44";
+import {
+  AccountInfo,
+  type AptosSignInBoundFields,
+  type AptosSignInInput,
 } from "@aptos-labs/wallet-standard";
 import { describe, expect, test } from "vitest";
 import {
   createLegacySignInMessage,
+  deserializeLegacySignInOutput,
+  serializeLegacySignInOutput,
   verifyLegacySignIn,
 } from "../../src/legacy/index.js";
+import { testMainnet } from "../lib/clients.js";
 import { ed25519Account } from "../lib/constants.js";
 import { createLegacyFullMessage } from "../lib/helpers.js";
 
@@ -136,5 +146,56 @@ describe("verifySignInSignature", () => {
     });
     expect(result.valid).toBe(false);
     if (!result.valid) expect(result.errors).toEqual(["invalid_auth_key"]);
+  });
+
+  test("verifies and rejects ML-DSA-44 SingleKey legacy sign-in output", async () => {
+    const mlDsaAccount = Account.fromPrivateKey({
+      privateKey: MlDsa44PrivateKey.generate(),
+    });
+    const mlDsaInput = {
+      ...defaultFieldsInput,
+      address: mlDsaAccount.accountAddress.toString(),
+    };
+    const fullMessage = createLegacyFullMessage({
+      message: createLegacySignInMessage(mlDsaInput),
+    });
+
+    const serialized = serializeLegacySignInOutput({
+      type: "single_key",
+      signature: mlDsaAccount.sign(new TextEncoder().encode(fullMessage)),
+      account: new AccountInfo({
+        address: mlDsaAccount.accountAddress,
+        publicKey: mlDsaAccount.publicKey,
+      }),
+      message: fullMessage,
+    });
+    const deserialized = await deserializeLegacySignInOutput(serialized);
+
+    const validResult = await verifyLegacySignIn(
+      mlDsaInput,
+      {
+        publicKey: deserialized.publicKey,
+        signature: deserialized.signature,
+        message: deserialized.message,
+      },
+      { aptos: testMainnet },
+    );
+    expect(validResult.valid).toBe(true);
+
+    const invalidResult = await verifyLegacySignIn(
+      mlDsaInput,
+      {
+        publicKey: deserialized.publicKey,
+        signature: new AnySignature(
+          new MlDsa44Signature(new Uint8Array(MlDsa44Signature.LENGTH)),
+        ),
+        message: deserialized.message,
+      },
+      { aptos: testMainnet },
+    );
+    expect(invalidResult.valid).toBe(false);
+    if (!invalidResult.valid) {
+      expect(invalidResult.errors).toEqual(["invalid_signature"]);
+    }
   });
 });
